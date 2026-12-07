@@ -24,9 +24,11 @@
           <p id="message" role="status">문제를 불러오는 중입니다…</p>
           <div id="question" hidden>
             <p class="chapter" id="chapter"></p>
-            <h3 id="stem" tabindex="-1"></h3>
-            <fieldset id="choices" aria-labelledby="stem"></fieldset>
-            <p id="feedback" role="status" hidden></p>
+            <div class="question-body" id="question-body">
+              <h3 class="stem" id="stem" tabindex="-1"></h3>
+              <fieldset id="choices" aria-labelledby="stem"></fieldset>
+              <p class="feedback" id="feedback" role="status" hidden></p>
+            </div>
             <div class="actions"><button id="skip" type="button" class="quiet">건너뛰기</button><button id="action" class="primary" type="button" disabled>다음 문제 →</button></div>
           </div>
           <div id="result" hidden>

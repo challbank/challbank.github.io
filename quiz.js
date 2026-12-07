@@ -62,21 +62,95 @@ function startRound(ids, review = false) {
   render(true);
 }
 
-function showStem(q) {
-  const heading = byId('stem');
-  const source = q.stem;
-  heading.replaceChildren(document.createTextNode(q.label + ' '));
+function showStem(heading, source, measureOnly = false) {
+  heading.replaceChildren();
   const pattern = /!\[([^\]]*)\]\(\.\.\/(assets\/questions\/[\w-]+\.png)\)/g;
   let pos = 0;
   for (const m of source.matchAll(pattern)) {
     heading.append(document.createTextNode(source.slice(pos, m.index)));
-    const img = document.createElement('img');
-    img.src = new URL(m[2], import.meta.url).href;
-    img.alt = m[1];
-    heading.append(img);
+    const formula = document.createElement(measureOnly ? 'span' : 'img');
+    formula.className = 'formula';
+    if (!measureOnly) {
+      formula.src = new URL(m[2], import.meta.url).href;
+      formula.alt = m[1];
+    }
+    heading.append(formula);
     pos = m.index + m[0].length;
   }
   heading.append(document.createTextNode(source.slice(pos)));
+}
+
+function choiceButton(option, index) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'choice';
+  button.value = String(index);
+  button.append(span('label', option.label), span('option-text', option.text.replace(/\\([~)])/g, '$1')));
+  return button;
+}
+
+function answerText(element, q, isCorrect) {
+  const { choiceIndex, raw } = q.key;
+  if (choiceIndex === null) {
+    element.textContent = '원본 정답표 표기 ‘' + raw + '’ · 문항 번호나 답을 확정하기 어려워 채점에서 제외합니다.';
+    return;
+  }
+  const answer = q.choices[choiceIndex];
+  element.replaceChildren(
+    isCorrect ? '정답입니다.' : '오답입니다.',
+    document.createElement('br'),
+    '정답은 ' + answer.label + ' ' + answer.text.replace(/\\([~)])/g, '$1')
+  );
+}
+
+// Overlay fully answered questions in batches. Each grid row takes the height of
+// its tallest item, including wrapped choices, formulas, and answer feedback.
+function sizeQuestionBody(width) {
+  const sizer = document.createElement('div');
+  sizer.className = 'question-sizer';
+  sizer.inert = true;
+  sizer.style.width = width + 'px';
+  document.body.append(sizer);
+  let tallest = 0;
+  for (const { q } of questions.values()) {
+    const body = document.createElement('div');
+    body.className = 'question-body';
+    const stem = document.createElement('h3');
+    stem.className = 'stem';
+    showStem(stem, q.stem, true);
+    const options = document.createElement('fieldset');
+    options.append(...q.choices.map(choiceButton));
+    const note = document.createElement('p');
+    note.className = 'feedback';
+    answerText(note, q, false);
+    body.append(stem, options, note);
+    sizer.append(body);
+    if (sizer.childElementCount === 64) {
+      tallest = Math.max(tallest, sizer.getBoundingClientRect().height);
+      sizer.replaceChildren();
+    }
+  }
+  tallest = Math.max(tallest, sizer.getBoundingClientRect().height);
+  sizer.remove();
+  byId('question-body').style.minHeight = Math.ceil(tallest) + 'px';
+}
+
+function watchCardWidth() {
+  let width = 0;
+  let timer;
+  const schedule = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => sizeQuestionBody(width), 100);
+  };
+  new ResizeObserver(([entry]) => {
+    const next = entry.contentRect.width;
+    if (!next || next === width) return;
+    const first = !width;
+    width = next;
+    if (first) sizeQuestionBody(width);
+    else schedule();
+  }).observe(byId('card'));
+  document.fonts.addEventListener('loadingdone', schedule);
 }
 
 function render(focus) {
@@ -97,22 +171,8 @@ function render(focus) {
 
   const { chapter, q } = questions.get(order[cursor]);
   byId('chapter').textContent = chapter;
-  showStem(q);
-  choices.replaceChildren();
-  for (const [idx, option] of q.choices.entries()) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'choice';
-    button.append(span('label', option.label), span('option-text', option.text.replace(/\\([~)])/g, '$1')));
-    button.addEventListener('click', () => {
-      if (round.answers.length !== round.cursor) return;
-      round.answers.push(idx);
-      persist();
-      showAnswer(q, idx);
-      action.focus({ preventScroll: true });
-    });
-    choices.append(button);
-  }
+  showStem(byId('stem'), q.stem);
+  choices.replaceChildren(...q.choices.map(choiceButton));
   feedback.hidden = true;
   feedback.textContent = '';
   action.textContent = cursor + 1 === order.length ? '결과 보기' : '다음 문제 →';
@@ -123,24 +183,18 @@ function render(focus) {
 }
 
 function showAnswer(q, picked) {
-  const { choiceIndex, raw } = q.key;
+  const { choiceIndex } = q.key;
   for (const button of choices.children) button.disabled = true;
   if (choiceIndex === null) {
     choices.children[picked].classList.add('ungraded-pick');
     feedback.dataset.state = 'ungraded';
-    feedback.textContent = '원본 정답표 표기 ‘' + raw + '’ · 문항 번호나 답을 확정하기 어려워 채점에서 제외합니다.';
   } else {
     const isCorrect = picked === choiceIndex;
     feedback.dataset.state = isCorrect ? 'correct' : 'incorrect';
     choices.children[choiceIndex].classList.add('correct');
     if (!isCorrect) choices.children[picked].classList.add('incorrect');
-    const answer = q.choices[choiceIndex];
-    feedback.replaceChildren(
-      isCorrect ? '정답입니다.' : '오답입니다.',
-      document.createElement('br'),
-      '정답은 ' + answer.label + ' ' + answer.text.replace(/\\([~)])/g, '$1')
-    );
   }
+  answerText(feedback, q, picked === choiceIndex);
   feedback.hidden = false;
   byId('skip').hidden = true;
   action.disabled = false;
@@ -173,6 +227,15 @@ function next() {
   render(true);
 }
 
+choices.addEventListener('click', event => {
+  const button = event.target.closest('button.choice');
+  if (!button || round.answers.length !== round.cursor) return;
+  const picked = Number(button.value);
+  round.answers.push(picked);
+  persist();
+  showAnswer(questions.get(round.order[round.cursor]).q, picked);
+  action.focus({ preventScroll: true });
+});
 select.addEventListener('change', () => start(Number(select.value)));
 action.addEventListener('click', next);
 byId('skip').addEventListener('click', next);
@@ -195,6 +258,7 @@ try {
   select.disabled = false;
   const last = loadScope();
   start(bank.some(ch => ch.id === last) ? last : 0);
+  watchCardWidth();
 } catch (error) {
   byId('message').textContent = '문제를 불러오지 못했습니다. 페이지를 새로고침해 주세요. ' + error.message;
 }
