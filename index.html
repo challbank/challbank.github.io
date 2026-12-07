@@ -29,7 +29,15 @@
             <p id="feedback" role="status" hidden></p>
             <div class="actions"><button id="skip" type="button" class="quiet">건너뛰기</button><button id="action" class="primary" type="button" disabled>다음 문제 →</button></div>
           </div>
-          <div id="result" hidden><h3 id="result-title" tabindex="-1">연습을 마쳤습니다</h3><p id="result-summary"></p><button class="primary" id="restart" type="button">다시 풀기 <span aria-hidden="true">↻</span></button></div>
+          <div id="result" hidden>
+            <h3 id="result-title" tabindex="-1">연습을 마쳤습니다</h3>
+            <p id="result-summary"></p>
+            <div class="result-actions">
+              <button class="primary" id="retry-wrong" type="button" hidden>틀린 문제만 다시 풀기</button>
+              <button class="quiet" id="restart" type="button">이 범위 처음부터 풀기</button>
+            </div>
+          </div>
+          <p id="save-warning" role="status" hidden>이 브라우저에 진도를 저장할 수 없어 현재 탭에서만 이어 풀 수 있습니다.</p>
           <noscript>퀴즈를 풀려면 자바스크립트를 켜 주세요.</noscript>
         </article>
       </section>

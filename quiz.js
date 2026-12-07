@@ -1,4 +1,5 @@
 import { loadBank } from './quiz-data.js';
+import { createRound, loadRound, loadScope, roundStorageKey, saveRound, saveScope } from './quiz-progress.js';
 
 const byId = id => document.getElementById(id);
 const scopes = byId('scope-list');
@@ -8,24 +9,13 @@ const action = byId('action');
 const feedback = byId('feedback');
 const questionPanel = byId('question');
 const result = byId('result');
+const retryWrong = byId('retry-wrong');
+const questions = new Map();
 
 let bank = [];
 let scope = 0;
-let deck = [];
-let cursor = 0;
-let correct = 0;
-let graded = 0;
-let skipped = 0;
-
-// Draw each question once per round. The four source choices retain their positions.
-function shuffled(items) {
-  const copy = [...items];
-  for (let i = copy.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [copy[i], copy[j]] = [copy[j], copy[i]];
-  }
-  return copy;
-}
+let scopeIds = [];
+let round;
 
 function span(className, value) {
   const node = document.createElement('span');
@@ -51,15 +41,25 @@ function addScope(id, title, count) {
 
 function start(id) {
   scope = id;
-  const chapters = bank.filter(ch => !id || ch.id === id);
-  deck = shuffled(chapters.flatMap(ch => ch.questions.map(q => ({ chapter: ch.title, q }))));
-  cursor = correct = graded = skipped = 0;
+  scopeIds = id ? bank.find(ch => ch.id === id).questions.map(q => q.id) : [...questions.keys()];
+  round = loadRound(scope, scopeIds) || createRound(scopeIds);
+  persist();
   select.value = String(id);
   for (const btn of scopes.children) btn.setAttribute('aria-pressed', String(Number(btn.dataset.scope) === id));
-  byId('mode-title').textContent = id ? '단원별 랜덤' : '전체 랜덤';
   byId('message').hidden = true;
-  result.hidden = true;
-  showQuestion(false);
+  render(false);
+}
+
+function persist() {
+  const roundSaved = saveRound(scope, round);
+  const scopeSaved = saveScope(scope);
+  byId('save-warning').hidden = roundSaved && scopeSaved;
+}
+
+function startRound(ids, review = false) {
+  round = createRound(ids, review);
+  persist();
+  render(true);
 }
 
 function showStem(q) {
@@ -79,11 +79,23 @@ function showStem(q) {
   heading.append(document.createTextNode(source.slice(pos)));
 }
 
-function showQuestion(focus) {
-  const { chapter, q } = deck[cursor];
-  questionPanel.hidden = false;
-  byId('counter').textContent = (cursor + 1) + ' / ' + deck.length;
-  byId('progress').style.width = (100 * (cursor + 1) / deck.length) + '%';
+function render(focus) {
+  const { order, cursor, answers, review } = round;
+  const finished = cursor === order.length;
+  const position = Math.min(cursor + 1, order.length);
+  const mode = scope ? '단원별 랜덤' : '전체 랜덤';
+  byId('mode-title').textContent = review ? mode + ' · 오답 복습' : mode;
+  byId('counter').textContent = position + ' / ' + order.length;
+  byId('progress').style.width = (100 * position / order.length) + '%';
+  questionPanel.hidden = finished;
+  result.hidden = !finished;
+  if (finished) {
+    showResult();
+    if (focus) byId('result-title').focus();
+    return;
+  }
+
+  const { chapter, q } = questions.get(order[cursor]);
   byId('chapter').textContent = chapter;
   showStem(q);
   choices.replaceChildren();
@@ -92,19 +104,25 @@ function showQuestion(focus) {
     button.type = 'button';
     button.className = 'choice';
     button.append(span('label', option.label), span('option-text', option.text.replace(/\\([~)])/g, '$1')));
-    button.addEventListener('click', () => reveal(idx));
+    button.addEventListener('click', () => {
+      if (round.answers.length !== round.cursor) return;
+      round.answers.push(idx);
+      persist();
+      showAnswer(q, idx);
+      action.focus({ preventScroll: true });
+    });
     choices.append(button);
   }
   feedback.hidden = true;
   feedback.textContent = '';
-  action.textContent = cursor + 1 === deck.length ? '결과 보기' : '다음 문제 →';
+  action.textContent = cursor + 1 === order.length ? '결과 보기' : '다음 문제 →';
   action.disabled = true;
   byId('skip').hidden = false;
+  if (answers.length > cursor) showAnswer(q, answers[cursor]);
   if (focus) byId('stem').focus({ preventScroll: true });
 }
 
-function reveal(picked) {
-  const { q } = deck[cursor];
+function showAnswer(q, picked) {
   const { choiceIndex, raw } = q.key;
   for (const button of choices.children) button.disabled = true;
   if (choiceIndex === null) {
@@ -113,8 +131,6 @@ function reveal(picked) {
     feedback.textContent = '원본 정답표 표기 ‘' + raw + '’ · 문항 번호나 답을 확정하기 어려워 채점에서 제외합니다.';
   } else {
     const isCorrect = picked === choiceIndex;
-    graded++;
-    if (isCorrect) correct++;
     feedback.dataset.state = isCorrect ? 'correct' : 'incorrect';
     choices.children[choiceIndex].classList.add('correct');
     if (!isCorrect) choices.children[picked].classList.add('incorrect');
@@ -128,33 +144,57 @@ function reveal(picked) {
   feedback.hidden = false;
   byId('skip').hidden = true;
   action.disabled = false;
-  action.focus({ preventScroll: true });
+}
+
+function showResult() {
+  let correct = 0;
+  let skipped = 0;
+  let ungraded = 0;
+  const wrong = [];
+  for (const [index, picked] of round.answers.entries()) {
+    const id = round.order[index];
+    const answer = questions.get(id).q.key.choiceIndex;
+    if (picked === null) skipped++;
+    else if (answer === null) ungraded++;
+    else if (picked === answer) correct++;
+    else wrong.push(id);
+  }
+  byId('result-title').textContent = round.review ? '오답 복습을 마쳤습니다' : '연습을 마쳤습니다';
+  byId('result-summary').textContent = '정답 ' + correct + '문항 · 오답 ' + wrong.length + '문항 · 건너뜀 ' + skipped + '문항 · 채점 제외 ' + ungraded + '문항';
+  retryWrong.hidden = wrong.length === 0;
+  retryWrong.onclick = wrong.length ? () => startRound(wrong, true) : null;
+  byId('restart').textContent = scope ? '이 단원 처음부터 풀기' : '전체 랜덤 처음부터 풀기';
 }
 
 function next() {
-  cursor++;
-  if (cursor < deck.length) {
-    showQuestion(true);
-    return;
-  }
-  questionPanel.hidden = true;
-  result.hidden = false;
-  byId('result-summary').textContent = '정답 ' + correct + '문항 · 오답 ' + (graded - correct) + '문항 · 건너뜀 ' + skipped + '문항 · 채점 제외 ' + (deck.length - graded - skipped) + '문항';
-  byId('result-title').focus();
+  if (round.answers.length === round.cursor) round.answers.push(null);
+  round.cursor++;
+  persist();
+  render(true);
 }
 
 select.addEventListener('change', () => start(Number(select.value)));
 action.addEventListener('click', next);
-byId('skip').addEventListener('click', () => { skipped++; next(); });
-byId('restart').addEventListener('click', () => start(scope));
+byId('skip').addEventListener('click', next);
+byId('restart').addEventListener('click', () => startRound(scopeIds));
+
+window.addEventListener('storage', event => {
+  if (!round || (event.key !== roundStorageKey(scope) && event.key !== null)) return;
+  round = loadRound(scope, scopeIds) || createRound(scopeIds);
+  render(false);
+});
 
 try {
   bank = await loadBank();
   select.replaceChildren();
   addScope(0, '전체 랜덤', bank.reduce((total, ch) => total + ch.questions.length, 0));
-  for (const ch of bank) addScope(ch.id, ch.title, ch.questions.length);
+  for (const ch of bank) {
+    addScope(ch.id, ch.title, ch.questions.length);
+    for (const q of ch.questions) questions.set(q.id, { chapter: ch.title, q });
+  }
   select.disabled = false;
-  start(0);
+  const last = loadScope();
+  start(bank.some(ch => ch.id === last) ? last : 0);
 } catch (error) {
   byId('message').textContent = '문제를 불러오지 못했습니다. 페이지를 새로고침해 주세요. ' + error.message;
 }
